@@ -170,7 +170,7 @@ static int m_spiral(int row, int col) {
 static int mood_meteor(int s, int row, int col) {
     int at = m_spiral(row, col) * 10, c = m_dim(0x3014C8, 24);
     for (int k = 0; k < 2; k++) {
-        int behind = (s + k * 190 + (col < 9 ? 0 : 95)) % 380 * 530 / 380 - 10 - at;
+        int behind = (s + k * 570 + (col < 9 ? 0 : 285)) % 1140 * 530 / 1140 - 10 - at;
         int g = behind < 0 ? m_clamp(255 + behind * 25) : m_clamp(255 - behind * 255 / 110);
         int comet = m_mix(m_mix(0x7828FF, 0x28A0FF, g), 0xFFFFFF, m_clamp(230 - m_abs(behind) * 20));
         c = m_add(c, m_dim(comet, g * g / 255));
