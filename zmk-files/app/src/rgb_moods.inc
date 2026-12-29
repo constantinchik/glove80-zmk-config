@@ -1,5 +1,5 @@
 /*
- * Moods 8-17, included by rgb_underglow.c.
+ * Moods 8-16, included by rgb_underglow.c.
  *
  * Each mood is a pure function of the animation step (about 120 per second at the default speed) and
  * the key's row (0 top - 5 bottom) and column (0-17 across both halves). It returns 0xRRGGBB.
@@ -71,15 +71,6 @@ static int m_march(int s, int row, int col, int band, int more_blue) {
 static int mood_android(int s, int row, int col) { return m_march(s, row, col, 0x08FF00, 0); }
 static int mood_magenta_flow(int s, int row, int col) { return m_march(s, row, col, 0xFF00FF, 1); }
 
-/* Confetti in pink, gold and mixed colors over a soft pink base */
-static int mood_birthday(int s, int row, int col) {
-    int seed = row * 18 + col, period = 210 + m_hash(seed) * 180 / 255;
-    int t = s + m_hash(seed + 900) * 4, n = t / period;
-    int pop = m_smooth(m_tri(t, period)), h = m_hash(seed * 3 + n * 19);
-    int c = h < 77 ? 0xFF3C96 : h < 153 ? 0xFFB428 : m_hue(h * 5);
-    return m_mix(m_dim(0xFF3C96, 40), m_dim(c, 215), m_hash(seed + n * 41) > 90 ? pop : 0);
-}
-
 /* Balls fall and lose height with every bounce, three columns to a ball */
 static int mood_bounce(int s, int row, int col) {
     int ball = col / 3, t = s + m_hash(ball + 40) * 2, n = t / 541, f = t % 541;
@@ -105,34 +96,86 @@ static int mood_focus(int s, int row, int col) {
     return m_dim(0xB4DCFF, 26 + m_smooth(m_tri(s, 960)) * 80 / 255);
 }
 
-/* Bursts open with a white flash, grow and fade */
-static int mood_fireworks(int s, int row, int col) {
-    int c = 0;
-    for (int k = 0; k < 5; k++) {
-        int period = 230 + k * 31, t = s + k * 97, n = t / period, f = t % period;
-        int seed = k * 57 + n * 23;
-        int dx = m_abs(col * 10 - m_hash(seed) * 170 / 255);
-        int dy = m_abs(row * 10 - 5 - m_hash(seed + 301) * 40 / 255);
-        int d = m_max(dx, dy) + m_min(dx, dy) / 2, r = f * 90 / period;
-        if (d <= r + 6) {
-            int left = 255 - f * 255 / period, level = left * left / 255;
-            int burst = m_mix(m_hue(m_hash(seed + 77)), 0xFFFFFF, m_clamp(255 - f * 10));
-            c = m_add(c, m_dim(burst, d + 14 > r ? level : level / 2));
-        }
-    }
-    return m_mix(c, m_dim(c, 200), 255);
+/* 100 * cosine, in twelfths of a turn */
+static int m_cos12(int i) {
+    int j = i % 12 > 6 ? 12 - i % 12 : i % 12;
+    return j == 0   ? 100
+           : j == 1 ? 87
+           : j == 2 ? 50
+           : j == 3 ? 0
+           : j == 4 ? -50
+           : j == 5 ? -87
+                    : -100;
+}
+/* Rough distance, in tenths of a key */
+static int m_dist(int dx, int dy) {
+    return m_max(m_abs(dx), m_abs(dy)) + m_min(m_abs(dx), m_abs(dy)) * 2 / 5;
 }
 
-/* Comets with a white head, one lane per row */
+/* Rockets climb with a trail, then burst into colored pieces that fly out, fall and fade.
+ * Each half has its own two rockets, over its main keys. Positions are in tenths of a key. */
+static int mood_fireworks(int s, int row, int col) {
+    int half = col < 9 ? 0 : 1, x = col * 10, y = row * 10, c = 0;
+    for (int k = 0; k < 2; k++) {
+        int period = 310 + k * 34, t = s + k * 165 + half * 83 + 40, n = t / period, f = t % period;
+        int seed = half * 90 + k * 41 + n * 17;
+        int cx = half * 120 + 12 + m_hash(seed) * 28 / 255, top = 10 + m_hash(seed + 5) * 14 / 255;
+        if (f < 84) {
+            /* slows down toward the top */
+            int left = 84 - f, head = top + (62 - top) * left / 84 * left / 84;
+            int side = m_abs(x - cx), below = y - head;
+            if (side < 8 && below > -8) {
+                int glow = below < 0 ? 255 + below * 30 : 255 - below * 8;
+                int hot = m_mix(0xFF5A00, 0xFFF0C8, m_clamp(255 - m_abs(below) * 22));
+                c = m_add(c, m_dim(hot, m_clamp(glow) * (8 - side) / 6));
+            }
+        } else if (f < 290) {
+            int a = f - 84, left = m_max(0, 130 - a);
+            int spread = 34 - 34 * left / 130 * left / 130, fade = m_clamp(300 - a * 300 / 206);
+            int flash = m_clamp(255 - a * 14);
+            if (flash > 0) {
+                c = m_add(c, m_dim(0xFFFFFF, flash * m_clamp(255 - m_dist(x - cx, y - top) * 11) / 255));
+            }
+            for (int i = 0; i < 12; i++) {
+                int reach = spread * (165 + m_hash(seed + i * 7 + 60) * 90 / 255) / 255;
+                int px = cx + m_cos12(i) * reach / 100;
+                int py = top + m_cos12(i + 9) * reach / 100 + a * a / 1500;
+                int near = 9 - m_dist(x - px, y - py);
+                if (near > 0) {
+                    int piece = m_hue(m_hash(seed + i * 13 + 30));
+                    c = m_add(c, m_dim(piece, fade * m_min(near, 6) / 6));
+                }
+            }
+        }
+    }
+    return c;
+}
+
+/* Position along a clockwise path on one half: thumb keys first, then around the main keys and inward */
+static int m_spiral(int row, int col) {
+    int left = col < 9 ? 1 : 0;
+    if (col > 5 && col < 12) {
+        return left > 0 ? 8 - col : col - 9;
+    }
+    /* turned so that the spiral starts at the corner next to the thumb keys */
+    int r = left > 0 ? 5 - row : col - 12, c = left > 0 ? 5 - col : 5 - row;
+    int ring = m_min(m_min(r, c), m_min(5 - r, 5 - c)), side = 5 - 2 * ring;
+    int along = r == ring       ? c - ring
+                : c == 5 - ring ? side + r - ring
+                : r == 5 - ring ? 2 * side + 5 - ring - c
+                                : 3 * side + 5 - ring - r;
+    return 3 + 36 - (side + 1) * (side + 1) + along;
+}
+/* Comets with a white head spiral clockwise on each half */
 static int mood_meteor(int s, int row, int col) {
-    int period = 250 + m_hash(row + 5) * 150 / 255, t = s + m_hash(row + 60) * 5, n = t / period;
-    int behind = t % period * 300 / period - 15 - col * 10;
-    int g = m_hash(row * 7 + n * 31) < 70 ? 0
-            : behind < 0                  ? m_clamp(255 + behind * 25)
-                                          : m_clamp(255 - behind * 255 / 110);
-    int c = m_mix(0x7828FF, 0x28A0FF, g);
-    c = m_mix(c, 0xFFFFFF, m_clamp(230 - m_abs(behind) * 20));
-    return m_add(m_dim(0x3014C8, 24), m_dim(c, g * g / 255));
+    int at = m_spiral(row, col) * 10, c = m_dim(0x3014C8, 24);
+    for (int k = 0; k < 2; k++) {
+        int behind = (s + k * 190 + (col < 9 ? 0 : 95)) % 380 * 530 / 380 - 10 - at;
+        int g = behind < 0 ? m_clamp(255 + behind * 25) : m_clamp(255 - behind * 255 / 110);
+        int comet = m_mix(m_mix(0x7828FF, 0x28A0FF, g), 0xFFFFFF, m_clamp(230 - m_abs(behind) * 20));
+        c = m_add(c, m_dim(comet, g * g / 255));
+    }
+    return c;
 }
 
 /* Made-up level bars: the keyboard does not hear the room */
