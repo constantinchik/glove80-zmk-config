@@ -74,7 +74,7 @@ Over USB, the left half has a second HID interface next to the keyboard one: ven
 | 4 | Brightness, 1–100 percent of the brightness set on the keyboard. `0` keeps the current one |
 | 5–7 | Reserved, `0` |
 
-Set the report to apply it to both halves; get the report to read the current settings. The keyboard's own shortcuts keep working. Settings from the computer are not saved by themselves, don't exceed the keyboard's own brightness, and don't wake an idle keyboard's lights.
+Set the report to apply it to both halves; get the report to read the current settings. The keyboard's own shortcuts keep working. Settings from the computer are not saved by themselves and don't exceed the keyboard's own brightness. A change lights up an idle keyboard, and the lights go off again after the usual idle time.
 
 ## Layers
 
