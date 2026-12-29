@@ -14,7 +14,7 @@ Stock Glove80 firmware gives you a handful of basic underglow effects. This firm
 - **Controllable from the computer.** A program on the USB-connected computer can set the mood, brightness, and power, for example to match your other lights. See [Control from the computer](#control-from-the-computer).
 - **Per-key layer indicators.** Hold a layer and only the keys that matter light up, color-coded by what they do: arrows, numpad, media, and so on.
 - **Moods and indicators work together.** Layers without a color map keep showing the current mood, so the lighting never cuts out when you switch layers.
-- **Your settings stick.** The selected mood and the idle auto-off preference survive power cycles.
+- **Your settings stick.** Mood, brightness, speed, on/off, and the idle auto-off preference survive power cycles. They are saved 5 seconds after the last change.
 - **Gentle on the hardware.** Each mood keeps its total LED load in the same range as the others, so heavy lighting doesn't make typing lag.
 - **Built by CI, nothing to install.** GitHub Actions builds one combined UF2 for both halves from pinned sources. Every build is reproducible.
 

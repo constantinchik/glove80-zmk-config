@@ -87,7 +87,7 @@ index 79bf756..7dbeca0 100644
  
      return -ENOTSUP;
 diff --git a/app/src/rgb_underglow.c b/app/src/rgb_underglow.c
-index 23ab14f..a133ca4 100644
+index 23ab14f..bed26e8 100644
 --- a/app/src/rgb_underglow.c
 +++ b/app/src/rgb_underglow.c
 @@ -81,6 +81,16 @@ enum rgb_underglow_effect {
@@ -107,16 +107,18 @@ index 23ab14f..a133ca4 100644
      UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
  };
  
-@@ -102,6 +112,8 @@ static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
+@@ -102,6 +112,10 @@ static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
  
  static struct rgb_underglow_state state;
  static bool auto_off_enabled = true;
++// Lighting switched on or off with the keyboard's own keys. Idle and the computer don't change it.
++static bool user_on = true;
 +// Set by the computer: percent of the keyboard's own brightness. Not saved.
 +static uint8_t host_brightness = 100;
  
  #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
  static const struct device *const ext_power = DEVICE_DT_GET(DT_INST(0, zmk_ext_power_generic));
-@@ -219,7 +231,7 @@ static struct led_rgb mood_hsb(uint16_t hue, uint8_t saturation, uint8_t brightn
+@@ -219,7 +233,7 @@ static struct led_rgb mood_hsb(uint16_t hue, uint8_t saturation, uint8_t brightn
      struct zmk_led_hsb hsb = {
          .h = hue % HUE_MAX,
          .s = saturation,
@@ -125,7 +127,7 @@ index 23ab14f..a133ca4 100644
      };
      return hsb_to_rgb(hsb_scale_zero_max(hsb));
  }
-@@ -305,6 +317,23 @@ static void zmk_rgb_underglow_effect_mood_ukrainian_flag(void) {
+@@ -305,6 +319,23 @@ static void zmk_rgb_underglow_effect_mood_ukrainian_flag(void) {
      state.animation_step += state.animation_speed;
  }
  
@@ -149,7 +151,7 @@ index 23ab14f..a133ca4 100644
  static int zmk_led_generate_status(void);
  
  static void zmk_led_write_pixels(void) {
-@@ -562,6 +591,33 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
+@@ -562,6 +593,33 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
      case UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG:
          zmk_rgb_underglow_effect_mood_ukrainian_flag();
          break;
@@ -183,7 +185,7 @@ index 23ab14f..a133ca4 100644
      }
  
      zmk_led_write_pixels();
-@@ -590,7 +646,8 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
+@@ -590,17 +648,10 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
  
          rc = read_cb(cb_arg, &state, sizeof(state));
          if (rc >= 0) {
@@ -192,8 +194,110 @@ index 23ab14f..a133ca4 100644
 +                state.current_effect >= UNDERGLOW_EFFECT_NUMBER) {
                  state.current_effect = UNDERGLOW_EFFECT_MOOD_AURORA;
              }
-             if (state.on) {
-@@ -775,10 +832,10 @@ int zmk_rgb_underglow_transient_off(void) {
+-            if (state.on) {
+-                k_timer_start(&underglow_tick, K_NO_WAIT, K_MSEC(50));
+-            }
+-#if IS_ENABLED(UNDERGLOW_LAYER_ENABLED)
+-            if (state.layer_enabled) {
+-                zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
+-            }
+-#endif
+             return 0;
+         }
+ 
+@@ -614,19 +665,59 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
+         return read_cb(cb_arg, &auto_off_enabled, sizeof(auto_off_enabled));
+     }
+ 
++    if (settings_name_steq(name, "user_on", &next) && !next) {
++        if (len != sizeof(user_on)) {
++            return -EINVAL;
++        }
++        return read_cb(cb_arg, &user_on, sizeof(user_on));
++    }
++
+     return -ENOENT;
+ }
+ 
+-SETTINGS_STATIC_HANDLER_DEFINE(rgb_underglow, "rgb/underglow", NULL, rgb_settings_set, NULL, NULL);
++// Runs after all settings are loaded. The saved state may come from an idle moment, so only user_on
++// decides whether the lights start.
++static int rgb_settings_commit(void) {
++    k_timer_stop(&underglow_tick);
++    state.on = false;
++    state.status_active = false;
++    state.layer_enabled = user_on;
++    if (user_on) {
++#if IS_ENABLED(UNDERGLOW_LAYER_ENABLED)
++        zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
++#else
++        zmk_rgb_underglow_transient_on();
++#endif
++    }
++    return 0;
++}
++
++SETTINGS_STATIC_HANDLER_DEFINE(rgb_underglow, "rgb/underglow", NULL, rgb_settings_set,
++                               rgb_settings_commit, NULL);
+ 
+ static void zmk_rgb_underglow_save_state_work(struct k_work *_work) {
+     settings_save_one("rgb/underglow/state", &state, sizeof(state));
+     settings_save_one("rgb/underglow/auto_off", &auto_off_enabled, sizeof(auto_off_enabled));
++    settings_save_one("rgb/underglow/user_on", &user_on, sizeof(user_on));
+ }
+ 
+ static struct k_work_delayable underglow_save_work;
+ #endif
+ 
++// LED power has its own saved setting, which is off if the keyboard was idle when it was saved, and
++// the battery level that gates it is unknown (0) right after power-on. Set it once that is known.
++static void zmk_rgb_boot_power_handler(struct k_work *work) {
++#if IS_ENABLED(CONFIG_ZMK_BATTERY_REPORTING)
++    static uint8_t tries;
++    if (zmk_battery_state_of_charge() == 0 && ++tries < 10) {
++        k_work_schedule(k_work_delayable_from_work(work), K_MSEC(500));
++        return;
++    }
++#endif
++    zmk_rgb_set_ext_power();
++}
++static K_WORK_DELAYABLE_DEFINE(underglow_boot_power_work, zmk_rgb_boot_power_handler);
++
+ static int zmk_rgb_underglow_init(void) {
+     led_strip = DEVICE_DT_GET(STRIP_CHOSEN);
+ #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
+@@ -668,12 +759,13 @@ static int zmk_rgb_underglow_init(void) {
+         zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
+     }
+ #endif
++    k_work_schedule(&underglow_boot_power_work, K_SECONDS(1));
+     return 0;
+ }
+ 
+ int zmk_rgb_underglow_save_state(void) {
+ #if IS_ENABLED(CONFIG_SETTINGS)
+-    int ret = k_work_reschedule(&underglow_save_work, K_MSEC(CONFIG_ZMK_SETTINGS_SAVE_DEBOUNCE));
++    int ret = k_work_reschedule(&underglow_save_work, K_SECONDS(5));
+     return MIN(ret, 0);
+ #else
+     return 0;
+@@ -723,6 +815,7 @@ void zmk_rgb_set_ext_power(void) {
+ }
+ 
+ int zmk_rgb_underglow_on(void) {
++    user_on = true;
+     zmk_rgb_underglow_transient_on();
+ #if IS_ENABLED(UNDERGLOW_LAYER_ENABLED)
+     state.layer_enabled = true;
+@@ -754,6 +847,7 @@ static void zmk_rgb_underglow_off_handler(struct k_work *work) {
+ K_WORK_DEFINE(underglow_off_work, zmk_rgb_underglow_off_handler);
+ 
+ int zmk_rgb_underglow_off(void) {
++    user_on = false;
+     zmk_rgb_underglow_transient_off();
+     state.layer_enabled = false;
+     return zmk_rgb_underglow_save_state();
+@@ -775,10 +869,10 @@ int zmk_rgb_underglow_transient_off(void) {
  int zmk_rgb_underglow_calc_effect(int direction) {
      if (direction < 0) {
          return state.current_effect <= UNDERGLOW_EFFECT_MOOD_AURORA
@@ -206,7 +310,16 @@ index 23ab14f..a133ca4 100644
                 ? UNDERGLOW_EFFECT_MOOD_AURORA
                 : MAX(state.current_effect + 1, UNDERGLOW_EFFECT_MOOD_AURORA);
  }
-@@ -1028,11 +1085,12 @@ struct rgb_underglow_sleep_state {
+@@ -942,7 +1036,7 @@ int zmk_rgb_underglow_set_hsb(struct zmk_led_hsb color) {
+ 
+     state.color = color;
+ 
+-    return 0;
++    return zmk_rgb_underglow_save_state();
+ }
+ 
+ struct zmk_led_hsb zmk_rgb_underglow_calc_hue(int direction) {
+@@ -1028,11 +1122,12 @@ struct rgb_underglow_sleep_state {
      bool rgb_state_before_sleeping;
  };
  
@@ -223,7 +336,7 @@ index 23ab14f..a133ca4 100644
  
      // wake up event while awake, or sleep event while sleeping -> no-op
      if (target_wake_state == sleep_state.is_awake) {
-@@ -1120,4 +1178,50 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
+@@ -1120,4 +1215,50 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
  ZMK_SUBSCRIPTION(rgb_underglow, zmk_underglow_color_changed);
  #endif
  
