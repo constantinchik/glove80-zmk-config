@@ -42,7 +42,7 @@ The standard Magic-layer brightness and speed controls work on every mood. Each 
 
 | Mood | Look |
 |---|---|
-| **Aurora** | Slow cyan, green, and purple waves |
+| **Aurora** | Slow curtains of green light that drift and sway, fading up into violet |
 | **Fire** | A 2D heat field with independent flame columns: hot at the bottom rows, cooler tongues rising |
 | **Pacifica** | Layered blue and cyan ocean waves |
 | **Forest** | Slow drifting greens |

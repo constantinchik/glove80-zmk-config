@@ -1,5 +1,5 @@
 /*
- * Moods 8-16, included by rgb_underglow.c.
+ * Aurora and moods 8-16, included by rgb_underglow.c.
  *
  * Each mood is a pure function of the animation step (about 120 per second at the default speed) and
  * the key's row (0 top - 5 bottom) and column (0-17 across both halves). It returns 0xRRGGBB.
@@ -54,6 +54,27 @@ static int m_hue(int h) {
            : s == 3 ? m_rgb(0, 255 - f, 255)
            : s == 4 ? m_rgb(f, 0, 255)
                     : m_rgb(255, 0, 255 - f);
+}
+
+/* Curtains of light drift sideways: a bright green lower edge that sways, fading up into violet.
+   Two layers move at different speeds, so the folds keep changing shape. One column is 240 units. */
+static int m_curtain(int s, int row, int col, int seed, int drift) {
+    int x = col * 240 + drift;
+    int fold = m_noise(seed, x, 600), ray = m_noise(seed + 1, x + s / 9, 330);
+    int swell = m_noise(seed + 2, s + col * 60, 1100);
+    int edge = 620 + m_noise(seed + 3, col * 240 + s / 3, 1500) * 3;
+    int up = edge - row * 256;
+    int level = up < 0 ? 255 + up * 255 / 420 : 255 - up * 110 / 1280;
+    int color = up < 256   ? 0x14FF46
+                : up < 640 ? m_mix(0x14FF46, 0x00BE96, (up - 256) * 255 / 384)
+                           : m_mix(0x00BE96, 0xA014FF, m_clamp((up - 640) * 255 / 384));
+    level = m_clamp(level) * m_smooth(m_clamp((fold - 35) * 2)) / 255;
+    level = level * (130 + ray * 125 / 255) / 255 * (110 + swell * 145 / 255) / 255;
+    return m_dim(color, level);
+}
+static int mood_aurora(int s, int row, int col) {
+    return m_add(0x00060C, m_add(m_curtain(s, row, col, 21, s / 2),
+                                 m_dim(m_curtain(s, row, col, 47, 24000 - s / 3), 170)));
 }
 
 /* A band of one color crawls over a blue-violet-red blend, stretching and shrinking */

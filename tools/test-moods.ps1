@@ -1,7 +1,7 @@
 # Runs the moods in rgb_moods.inc on Windows, without a C compiler: the file is also valid C#.
 # Checks range, movement, smoothness and total LED load, and draws a contact sheet to look at.
 #   .\test-moods.ps1 -Out moods.png
-param([string]$Source="$PSScriptRoot\..\zmk-files\app\src\rgb_moods.inc",[string]$Out="$PWD\moods.png")
+param([string]$Source="$PSScriptRoot\..\zmk-files\app\src\rgb_moods.inc",[string]$Out="$PWD\moods.png",[int]$Step=36)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $body=[IO.File]::ReadAllText($Source)
@@ -30,10 +30,10 @@ $body
     using (var b = new Bitmap(cols*w+90,All.Length*h)) using (var g = Graphics.FromImage(b)) using (var ft = new Font("Segoe UI",8)) {
       g.Clear(Color.Black);
       for (int m = 0; m < All.Length; m++) { g.DrawString(names[m],ft,Brushes.White,2,m*h+20);
-        for (int t = 0; t < cols; t++) for (int k = 0; k < 80; k++) { var q = Key(k); int c = All[m](1500+t*36,q[0],q[1]);
+        for (int t = 0; t < cols; t++) for (int k = 0; k < 80; k++) { var q = Key(k); int c = All[m](1500+t*$Step,q[0],q[1]);
           Func<int,int> sh = v => (int)(255*Math.Pow(v/255.0,0.6)); using (var br = new SolidBrush(Color.FromArgb(sh(c>>16&255),sh(c>>8&255),sh(c&255)))) g.FillRectangle(br,90+t*w+q[1]*cw,m*h+8+q[0]*cw,cw-1,cw-1); } }
       b.Save(path,ImageFormat.Png); } }
 }
 "@.Replace('checked_','')
 for($i=0;$i -lt $names.Count;$i++){ '{0,-13} {1}' -f $names[$i],[Moods]::Check($i) }
-[Moods]::Sheet($Out,[string[]]$names); "Sheet (each picture 0.3 s apart): $Out"
+[Moods]::Sheet($Out,[string[]]$names); "Sheet (each picture $([math]::Round($Step/120,1)) s apart): $Out"
