@@ -54,6 +54,17 @@ index 1d17f69..ca7b88e 100644
  
  #define RGB_TOG RGB_TOG_CMD 0
  #define RGB_ON RGB_ON_CMD 0
+diff --git a/app/include/zmk/activity.h b/app/include/zmk/activity.h
+index 2aad024..4ca3ccb 100644
+--- a/app/include/zmk/activity.h
++++ b/app/include/zmk/activity.h
+@@ -9,3 +9,6 @@
+ enum zmk_activity_state { ZMK_ACTIVITY_ACTIVE, ZMK_ACTIVITY_IDLE, ZMK_ACTIVITY_SLEEP };
+ 
+ enum zmk_activity_state zmk_activity_get_state(void);
++
++// Counts as use of the keyboard: wakes it if idle and restarts the idle time
++int zmk_activity_note(void);
 diff --git a/app/include/zmk/rgb_underglow.h b/app/include/zmk/rgb_underglow.h
 index 5306586..1233714 100644
 --- a/app/include/zmk/rgb_underglow.h
@@ -75,6 +86,19 @@ index 5306586..1233714 100644
 +
 +// The other half has connected and can take commands: send it the computer's settings
 +void zmk_usb_lighting_peripheral_ready(void);
+diff --git a/app/src/activity.c b/app/src/activity.c
+index 161771d..66c8799 100644
+--- a/app/src/activity.c
++++ b/app/src/activity.c
+@@ -70,6 +70,8 @@ static int note_activity(void) {
+     return set_state(ZMK_ACTIVITY_ACTIVE);
+ }
+ 
++int zmk_activity_note(void) { return note_activity(); }
++
+ static int activity_event_listener(const zmk_event_t *eh) { return note_activity(); }
+ 
+ void activity_work_handler(struct k_work *work) {
 diff --git a/app/src/behaviors/behavior_rgb_underglow.c b/app/src/behaviors/behavior_rgb_underglow.c
 index 79bf756..7dbeca0 100644
 --- a/app/src/behaviors/behavior_rgb_underglow.c
@@ -89,7 +113,7 @@ index 79bf756..7dbeca0 100644
  
      return -ENOTSUP;
 diff --git a/app/src/rgb_underglow.c b/app/src/rgb_underglow.c
-index 23ab14f..ca3e759 100644
+index 23ab14f..7d71285 100644
 --- a/app/src/rgb_underglow.c
 +++ b/app/src/rgb_underglow.c
 @@ -81,6 +81,16 @@ enum rgb_underglow_effect {
@@ -363,7 +387,7 @@ index 23ab14f..ca3e759 100644
  
      // wake up event while awake, or sleep event while sleeping -> no-op
      if (target_wake_state == sleep_state.is_awake) {
-@@ -1120,4 +1206,50 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
+@@ -1120,4 +1206,55 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
  ZMK_SUBSCRIPTION(rgb_underglow, zmk_underglow_color_changed);
  #endif
  
@@ -383,7 +407,8 @@ index 23ab14f..ca3e759 100644
 +        return -EINVAL;
 +    }
 +
-+    if (brightness > 0) {
++    bool dimmed = brightness > 0 && brightness != host_brightness;
++    if (dimmed) {
 +        host_brightness = brightness;
 +    }
 +    bool changed = effect != UNDERGLOW_EFFECT_LEGACY_OFF && effect != state.current_effect;
@@ -401,11 +426,15 @@ index 23ab14f..ca3e759 100644
 +        return 0;
 +    }
 +
-+    // An idle keyboard stays dark; it picks this up when it wakes.
-+    bool was_enabled = state.layer_enabled;
++    bool was_enabled = state.layer_enabled, was_awake = sleep_state.is_awake;
 +    state.layer_enabled = true;
-+    if (sleep_state.is_awake && (changed || !was_enabled)) {
-+        zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
++    if (changed || dimmed || !was_enabled) {
++        // Show the change on an idle keyboard too; the lights then go off after the usual idle time.
++        // Repeats of the same settings don't get here.
++        zmk_activity_note();
++        if (was_awake && (changed || !was_enabled)) {
++            zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
++        }
 +    }
 +    return 0;
 +#else

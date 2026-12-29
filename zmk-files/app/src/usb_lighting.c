@@ -7,7 +7,7 @@
  *   5-7: reserved, 0
  * Writing it applies the settings to both halves. Reading it returns the current ones.
  * Brightness scales the keyboard's own brightness setting; it never exceeds it. Nothing is saved to
- * flash, and an idle keyboard stays dark until it is used again.
+ * flash. A change lights up an idle keyboard until the idle time has passed again.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -35,8 +35,8 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define REPORT_VERSION 1
 #define FEATURE_REPORT 0x300
 #define RESYNC_INTERVAL K_SECONDS(30)
-#define CONNECT_RESYNCS 5
-#define CONNECT_RESYNC_INTERVAL K_MSEC(700)
+#define QUICK_RESYNCS 5
+#define QUICK_RESYNC_INTERVAL K_MSEC(700)
 
 static const uint8_t report_desc[] = {
     0x06, 0x47, 0xFF, // Usage Page (Vendor 0xFF47)
@@ -54,7 +54,7 @@ static const uint8_t report_desc[] = {
 static atomic_t pending;
 #if IS_ENABLED(CONFIG_ZMK_SPLIT)
 static atomic_t controlled;   // the computer has sent something since power-on
-static atomic_t quick_resyncs; // still to send after the other half connected
+static atomic_t quick_resyncs; // still to send after a command or a connection
 #endif
 
 static struct zmk_behavior_binding host_binding(uint32_t settings) {
@@ -78,14 +78,14 @@ static void resync_handler(struct k_work *work) {
         atomic_dec(&quick_resyncs);
     }
     k_work_schedule(k_work_delayable_from_work(work),
-                    quick ? CONNECT_RESYNC_INTERVAL : RESYNC_INTERVAL);
+                    quick ? QUICK_RESYNC_INTERVAL : RESYNC_INTERVAL);
 }
 static K_WORK_DELAYABLE_DEFINE(resync_work, resync_handler);
 
 // Several times, because the link drops commands until it is encrypted
 void zmk_usb_lighting_peripheral_ready(void) {
     if (atomic_get(&controlled)) {
-        atomic_set(&quick_resyncs, CONNECT_RESYNCS);
+        atomic_set(&quick_resyncs, QUICK_RESYNCS);
         k_work_reschedule(&resync_work, K_MSEC(200));
     }
 }
@@ -102,8 +102,8 @@ static void apply_handler(struct k_work *work) {
     zmk_behavior_invoke_binding(&binding, event, true);
 #if IS_ENABLED(CONFIG_ZMK_SPLIT)
     atomic_set(&controlled, 1);
-    k_work_reschedule(&resync_work, atomic_get(&quick_resyncs) > 0 ? CONNECT_RESYNC_INTERVAL
-                                                                   : RESYNC_INTERVAL);
+    atomic_set(&quick_resyncs, QUICK_RESYNCS);
+    k_work_reschedule(&resync_work, QUICK_RESYNC_INTERVAL);
 #endif
 }
 static K_WORK_DEFINE(apply_work, apply_handler);
