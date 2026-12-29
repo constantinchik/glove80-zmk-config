@@ -17,6 +17,10 @@ jobs:
           path: src
       - name: Apply Glove80 RGB defaults and base animation patch
         run: git -C src apply ../patches/default-layer-effect.patch
+      - name: Add USB lighting control and the extra moods
+        run: |
+          git -C src apply ../patches/usb-moods.patch
+          cp -r zmk-files/. src/
       - uses: cachix/install-nix-action@v25
         with:
           nix_path: nixpkgs=channel:nixos-22.05

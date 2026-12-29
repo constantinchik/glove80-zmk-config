@@ -2,7 +2,7 @@
 
 **Animated RGB lighting and per-key layer indicators for the MoErgo Glove80, built on ZMK.**
 
-Stock Glove80 firmware gives you a handful of basic underglow effects. This firmware adds a small animation engine: seven full-keyboard moods that run on your typing layer, plus per-key color maps that light up each extra layer's keys while you hold it. Every animation has been flashed and tested on a real Glove80, on both halves.
+Stock Glove80 firmware gives you a handful of basic underglow effects. This firmware adds a small animation engine: 17 full-keyboard moods that run on your typing layer, plus per-key color maps that light up each extra layer's keys while you hold it. Every animation has been flashed and tested on a real Glove80, on both halves.
 
 [**⬇ Download the latest firmware**](https://github.com/constantinchik/glove80-zmk-config/releases/latest) · [What's included](#features) · [Make it yours](#make-it-yours)
 
@@ -10,7 +10,8 @@ Stock Glove80 firmware gives you a handful of basic underglow effects. This firm
 
 ## Features
 
-- **Seven animated moods** on the base layer: Aurora, Fire, Pacifica, Forest, Party, Colorloop, and Ukrainian Flag. Cycle them with one shortcut.
+- **17 animated moods** on the base layer, from Aurora and Fire to Fireworks and Space. Cycle them with one shortcut.
+- **Controllable from the computer.** A program on the USB-connected computer can set the mood, brightness, and power, for example to match your other lights. See [Control from the computer](#control-from-the-computer).
 - **Per-key layer indicators.** Hold a layer and only the keys that matter light up, color-coded by what they do: arrows, numpad, media, and so on.
 - **Moods and indicators work together.** Layers without a color map keep showing the current mood, so the lighting never cuts out when you switch layers.
 - **Your settings stick.** The selected mood and the idle auto-off preference survive power cycles.
@@ -31,7 +32,7 @@ The release firmware includes the keymap shown [below](#layers). To use your own
 
 | Shortcut | Action |
 |---|---|
-| `Magic` + `G` | Next mood: Aurora → Fire → Pacifica → Forest → Party → Colorloop → Ukrainian Flag |
+| `Magic` + `G` | Next mood, in the order below |
 | `Magic` + `T` | Lighting on or off |
 | `Magic` + `I` | Turn the 30-second idle auto-off on or off |
 
@@ -48,8 +49,33 @@ The standard Magic-layer brightness and speed controls work on every mood. Each 
 | **Party** | Continuous saturated multicolor motion, with no flashing sparkles |
 | **Colorloop** | Flowing rainbow stripes |
 | **Ukrainian Flag** | Blue top rows over yellow bottom rows, with a wave moving across the board |
+| **Android** | A green band crawling over a blue-violet-red blend |
+| **Birthday** | Confetti in pink, gold, and mixed colors |
+| **Bounce** | Balls that fall and lose height with each bounce |
+| **Breath** | Slow amber breathing |
+| **Fireworks** | Bursts that flash white, grow, and fade |
+| **Focus** | Slow, dim, cool white breathing |
+| **Magenta Flow** | A magenta band over a mostly blue blend |
+| **Meteor** | Blue comets with white heads, one lane per row |
+| **Music** | Level bars. They are made up: the keyboard has no microphone |
+| **Space** | Dark blue-violet sky with green, teal, and a few white twinkles |
 
 Several moods are inspired by [WLED](https://kno.wled.ge/) effects.
+
+## Control from the computer
+
+Over USB, the left half has a second HID interface next to the keyboard one: vendor usage page `0xFF47`, usage `1`, one 8-byte feature report without a report ID. Typing is unaffected. It does not work over Bluetooth.
+
+| Byte | Meaning |
+|---|---|
+| 0 | `0x47` (`G`) |
+| 1 | Version, `1` |
+| 2 | `1` on, `0` off |
+| 3 | Mood number: position in the [moods table](#moods), from 1. `0` keeps the current one |
+| 4 | Brightness, 1–100 percent of the brightness set on the keyboard. `0` keeps the current one |
+| 5–7 | Reserved, `0` |
+
+Set the report to apply it to both halves; get the report to read the current settings. The keyboard's own shortcuts keep working. Settings from the computer are not saved by themselves, don't exceed the keyboard's own brightness, and don't wake an idle keyboard's lights.
 
 ## Layers
 
@@ -124,11 +150,14 @@ gaming_rgb {
 
 Moods are plain C functions in [`patches/default-layer-effect.patch`](patches/default-layer-effect.patch), applied to ZMK at build time. Each tick, a mood sets a color for every LED. Use the existing moods as templates, add the new one at the end of the effect list so saved settings keep working, and offset its brightness wave per key or per column so the whole board never brightens at once.
 
+The ten later moods are simpler to copy: each is one function of time, row, and column in [`zmk-files/app/src/rgb_moods.inc`](zmk-files/app/src/rgb_moods.inc). On Windows, `tools/test-moods.ps1` runs them without a compiler or a keyboard, checks their LED load, and draws a preview image.
+
 ## How it works
 
 - [`config/glove80.keymap`](config/glove80.keymap): the five layers and the per-key color maps.
 - [`config/glove80.conf`](config/glove80.conf): RGB on at startup, default mood, and the 30-second idle timeout.
 - [`patches/default-layer-effect.patch`](patches/default-layer-effect.patch): the mood engine, how moods and layer maps are combined, mood cycling, and the persistent idle toggle.
+- [`patches/usb-moods.patch`](patches/usb-moods.patch) and [`zmk-files/`](zmk-files): control from the computer and the ten later moods. The files are copied into ZMK after the patches.
 - [`.github/workflows/build.yml`](.github/workflows/build.yml): checks out the ZMK source, applies the patch, and builds the combined UF2.
 - [`.github/workflows/draw.yml`](.github/workflows/draw.yml) and [`keymap_drawer.config.yaml`](keymap_drawer.config.yaml): redraw the layer images in [`docs/layers`](docs/layers).
 

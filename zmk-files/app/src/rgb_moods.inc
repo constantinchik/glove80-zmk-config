@@ -1,0 +1,152 @@
+/*
+ * Moods 8-17, included by rgb_underglow.c.
+ *
+ * Each mood is a pure function of the animation step (about 120 per second at the default speed) and
+ * the key's row (0 top - 5 bottom) and column (0-17 across both halves). It returns 0xRRGGBB.
+ * Both halves compute their own keys, so everything must depend only on these arguments.
+ *
+ * Only int arithmetic and no preprocessor lines, on purpose: this file is also valid C#, which is
+ * how tools/test-moods.ps1 runs it on Windows without a C compiler. Keep intermediate values within 31 bits.
+ */
+static int m_min(int a, int b) { return a < b ? a : b; }
+static int m_max(int a, int b) { return a > b ? a : b; }
+static int m_clamp(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+static int m_abs(int v) { return v < 0 ? -v : v; }
+
+static int m_rgb(int r, int g, int b) {
+    return (m_clamp(r) << 16) | (m_clamp(g) << 8) | m_clamp(b);
+}
+static int m_mix(int a, int b, int w) {
+    int r = (a >> 16) & 255, g = (a >> 8) & 255, l = a & 255;
+    return m_rgb(r + (((b >> 16) & 255) - r) * w / 255, g + (((b >> 8) & 255) - g) * w / 255,
+                 l + ((b & 255) - l) * w / 255);
+}
+static int m_dim(int c, int level) { return m_mix(0, c, m_clamp(level)); }
+static int m_add(int a, int b) {
+    return m_rgb(((a >> 16) & 255) + ((b >> 16) & 255), ((a >> 8) & 255) + ((b >> 8) & 255),
+                 (a & 255) + (b & 255));
+}
+/* 0-255-0 over one period */
+static int m_tri(int v, int period) {
+    int p = v % period * 510 / period;
+    return p > 255 ? 510 - p : p;
+}
+static int m_smooth(int x) { return x * x / 255 * (765 - 2 * x) / 255; }
+static int m_hash(int n) {
+    n = ((n & 0xffff) * 109 + 8191) & 0xffff;
+    n = n ^ (n >> 7);
+    n = (n * 157 + 57) & 0xffff;
+    n = n ^ (n >> 9);
+    n = (n * 73) & 0xffff;
+    return (n >> 8) & 255;
+}
+static int m_noise(int seed, int phase, int span) {
+    int n = phase / span, w = m_smooth(phase % span * 255 / span);
+    int a = m_hash(seed * 211 + n), b = m_hash(seed * 211 + n + 1);
+    return a + (b - a) * w / 255;
+}
+/* Full-saturation color, h = 0-255 around the wheel */
+static int m_hue(int h) {
+    int p = (h & 255) * 6, s = p >> 8, f = p & 255;
+    return s == 0   ? m_rgb(255, f, 0)
+           : s == 1 ? m_rgb(255 - f, 255, 0)
+           : s == 2 ? m_rgb(0, 255, f)
+           : s == 3 ? m_rgb(0, 255 - f, 255)
+           : s == 4 ? m_rgb(f, 0, 255)
+                    : m_rgb(255, 0, 255 - f);
+}
+
+/* A band of one color crawls over a blue-violet-red blend, stretching and shrinking */
+static int m_march_stop(int i) {
+    return i <= 0 ? 0x001EFF : i == 1 ? 0x5A00FF : i == 2 ? 0xDC0075 : 0xFF0000;
+}
+static int m_march(int s, int row, int col, int band, int more_blue) {
+    int pos = col * 256 / 18 + row * 4;
+    int at = m_min(more_blue > 0 ? pos * pos / 256 * 13 / 5 : pos * 3, 767);
+    int back = m_mix(m_march_stop(at >> 8), m_march_stop((at >> 8) + 1), at & 255);
+    int width = 56 + m_tri(s, 463) * 64 / 255;
+    int f = (pos + 256 - s * 64 / 81 % 256) % 256;
+    return m_dim(m_mix(back, band, m_clamp(128 + m_min(f, width - f) * 255 / 20)), 170);
+}
+static int mood_android(int s, int row, int col) { return m_march(s, row, col, 0x08FF00, 0); }
+static int mood_magenta_flow(int s, int row, int col) { return m_march(s, row, col, 0xFF00FF, 1); }
+
+/* Confetti in pink, gold and mixed colors over a soft pink base */
+static int mood_birthday(int s, int row, int col) {
+    int seed = row * 18 + col, period = 210 + m_hash(seed) * 180 / 255;
+    int t = s + m_hash(seed + 900) * 4, n = t / period;
+    int pop = m_smooth(m_tri(t, period)), h = m_hash(seed * 3 + n * 19);
+    int c = h < 77 ? 0xFF3C96 : h < 153 ? 0xFFB428 : m_hue(h * 5);
+    return m_mix(m_dim(0xFF3C96, 40), m_dim(c, 215), m_hash(seed + n * 41) > 90 ? pop : 0);
+}
+
+/* Balls fall and lose height with every bounce, three columns to a ball */
+static int mood_bounce(int s, int row, int col) {
+    int ball = col / 3, t = s + m_hash(ball + 40) * 2, n = t / 541, f = t % 541;
+    int flight = 156, j = 0;
+    while (j < 6 && f >= flight) {
+        f -= flight;
+        flight = flight * 74 / 100;
+        j++;
+    }
+    int q = j < 6 ? f * 255 / flight : 0;
+    int height = q * (255 - q) / 64 * flight / 156 * flight / 156;
+    int near = m_clamp(255 - m_abs((5 - row) * 255 - height * 5) * 255 / 330);
+    int hit = j > 0 && j < 6 ? m_clamp(255 - f * 20) : 0;
+    int c = m_mix(m_hue(120 + m_hash(ball + n * 13) * 100 / 255), 0xFFFFFF, hit * 3 / 4);
+    return m_add(m_dim(0x1428C8, 22), m_dim(c, near * (col % 3 == 1 ? 255 : 150) / 255));
+}
+
+/* The whole board breathes together */
+static int mood_breath(int s, int row, int col) {
+    return m_dim(0xFFA000, 24 + m_smooth(m_tri(s, 720)) * 146 / 255);
+}
+static int mood_focus(int s, int row, int col) {
+    return m_dim(0xB4DCFF, 26 + m_smooth(m_tri(s, 960)) * 80 / 255);
+}
+
+/* Bursts open with a white flash, grow and fade */
+static int mood_fireworks(int s, int row, int col) {
+    int c = 0;
+    for (int k = 0; k < 5; k++) {
+        int period = 230 + k * 31, t = s + k * 97, n = t / period, f = t % period;
+        int seed = k * 57 + n * 23;
+        int dx = m_abs(col * 10 - m_hash(seed) * 170 / 255);
+        int dy = m_abs(row * 10 - 5 - m_hash(seed + 301) * 40 / 255);
+        int d = m_max(dx, dy) + m_min(dx, dy) / 2, r = f * 90 / period;
+        if (d <= r + 6) {
+            int left = 255 - f * 255 / period, level = left * left / 255;
+            int burst = m_mix(m_hue(m_hash(seed + 77)), 0xFFFFFF, m_clamp(255 - f * 10));
+            c = m_add(c, m_dim(burst, d + 14 > r ? level : level / 2));
+        }
+    }
+    return m_mix(c, m_dim(c, 200), 255);
+}
+
+/* Comets with a white head, one lane per row */
+static int mood_meteor(int s, int row, int col) {
+    int period = 250 + m_hash(row + 5) * 150 / 255, t = s + m_hash(row + 60) * 5, n = t / period;
+    int behind = t % period * 300 / period - 15 - col * 10;
+    int g = m_hash(row * 7 + n * 31) < 70 ? 0
+            : behind < 0                  ? m_clamp(255 + behind * 25)
+                                          : m_clamp(255 - behind * 255 / 110);
+    int c = m_mix(0x7828FF, 0x28A0FF, g);
+    c = m_mix(c, 0xFFFFFF, m_clamp(230 - m_abs(behind) * 20));
+    return m_add(m_dim(0x3014C8, 24), m_dim(c, g * g / 255));
+}
+
+/* Made-up level bars: the keyboard does not hear the room */
+static int mood_music(int s, int row, int col) {
+    int up = 5 - row, level = m_noise(col / 2 + 11, s + 4000, 26) * 3 / 4 + m_noise(col / 2 + 71, s, 11) / 4;
+    return m_dim(m_mix(0x00DCC8, 0xDC28F0, up * 51), 10 + m_clamp((level - up * 38) * 6) * 185 / 255);
+}
+
+/* Dark blue-violet sky, mostly green and teal twinkles, a few white stars */
+static int mood_space(int s, int row, int col) {
+    int seed = row * 18 + col, period = 144 + m_hash(seed + 7) * 240 / 255;
+    int t = s + m_hash(seed + 500) * 3, n = t / period, star = m_smooth(m_tri(t, period));
+    int h = m_hash(seed * 5 + n * 23), w = m_noise(col / 3 + row / 2 * 7, s + col * 9, 330);
+    int c = h < 140 ? 0x00EB1E : h < 199 ? 0x00AA78 : 0xAAAAAA;
+    return m_mix(m_dim(m_mix(0x000222, 0x2800A0, w), 90 + w * 130 / 255), c,
+                 m_hash(seed + n * 37) > 140 ? star * star / 255 : 0);
+}

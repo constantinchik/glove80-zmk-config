@@ -1,0 +1,270 @@
+diff --git a/app/CMakeLists.txt b/app/CMakeLists.txt
+index e062c2b..dbf6f73 100644
+--- a/app/CMakeLists.txt
++++ b/app/CMakeLists.txt
+@@ -108,6 +108,7 @@ add_subdirectory_ifdef(CONFIG_ZMK_SPLIT src/split)
+ 
+ target_sources_ifdef(CONFIG_USB_DEVICE_STACK app PRIVATE src/usb.c)
+ target_sources_ifdef(CONFIG_ZMK_USB app PRIVATE src/usb_hid.c)
++target_sources_ifdef(CONFIG_ZMK_RGB_UNDERGLOW_USB_CONTROL app PRIVATE src/usb_lighting.c)
+ target_sources_ifdef(CONFIG_ZMK_RGB_UNDERGLOW app PRIVATE src/rgb_underglow.c)
+ target_sources_ifdef(CONFIG_ZMK_RGB_UNDERGLOW app PRIVATE src/rgb_underglow_layer.c)
+ target_sources_ifdef(CONFIG_ZMK_BACKLIGHT app PRIVATE src/backlight.c)
+diff --git a/app/Kconfig b/app/Kconfig
+index d8cfba2..807dcb8 100644
+--- a/app/Kconfig
++++ b/app/Kconfig
+@@ -333,7 +333,7 @@ config ZMK_RGB_UNDERGLOW_SPD_START
+ 
+ config ZMK_RGB_UNDERGLOW_EFF_START
+     int "RGB underglow start effect int value related to the effect enum list"
+-    range 0 7
++    range 0 17
+ 
+ config ZMK_RGB_UNDERGLOW_ON_START
+     bool "RGB underglow starts on by default"
+@@ -349,6 +349,18 @@ config EXPERIMENTAL_RGB_LAYER
+     bool "Experimental per-key per-layer RGB underglow"
+     default n
+ 
++config ZMK_RGB_UNDERGLOW_USB_CONTROL
++    bool "Let the computer set the mood over USB"
++    depends on ZMK_USB && EXPERIMENTAL_RGB_LAYER
++    default y
++
++if ZMK_RGB_UNDERGLOW_USB_CONTROL
++
++config USB_HID_DEVICE_COUNT
++    default 2
++
++endif # ZMK_RGB_UNDERGLOW_USB_CONTROL
++
+ endif # ZMK_RGB_UNDERGLOW
+ 
+ menuconfig ZMK_BACKLIGHT
+diff --git a/app/include/dt-bindings/zmk/rgb.h b/app/include/dt-bindings/zmk/rgb.h
+index 1d17f69..ca7b88e 100644
+--- a/app/include/dt-bindings/zmk/rgb.h
++++ b/app/include/dt-bindings/zmk/rgb.h
+@@ -21,6 +21,7 @@
+ #define RGB_COLOR_HSB_CMD 14
+ #define RGB_STATUS_CMD 15
+ #define RGB_ATOG_CMD 16
++#define RGB_HOST_CMD 17
+ 
+ #define RGB_TOG RGB_TOG_CMD 0
+ #define RGB_ON RGB_ON_CMD 0
+diff --git a/app/include/zmk/rgb_underglow.h b/app/include/zmk/rgb_underglow.h
+index 5306586..4771fb9 100644
+--- a/app/include/zmk/rgb_underglow.h
++++ b/app/include/zmk/rgb_underglow.h
+@@ -31,3 +31,14 @@ int zmk_rgb_underglow_change_brt(int direction);
+ int zmk_rgb_underglow_change_spd(int direction);
+ int zmk_rgb_underglow_set_hsb(struct zmk_led_hsb color);
+ int zmk_rgb_underglow_status(void);
++
++// Settings sent by the computer, packed so they fit one behavior parameter
++#define RGB_HOST_VAL(on, effect, brightness)                                                       \
++    (((uint32_t)(on)) | ((uint32_t)(effect) << 8) | ((uint32_t)(brightness) << 16))
++#define RGB_HOST_ON(v) ((v)&0x01)
++#define RGB_HOST_EFFECT(v) (((v) >> 8) & 0xFF)
++#define RGB_HOST_BRIGHTNESS(v) (((v) >> 16) & 0xFF)
++int zmk_rgb_underglow_set_host(uint32_t settings);
++uint32_t zmk_rgb_underglow_get_host(void);
++int zmk_rgb_underglow_effect_max(void);
++
+diff --git a/app/src/behaviors/behavior_rgb_underglow.c b/app/src/behaviors/behavior_rgb_underglow.c
+index 79bf756..7dbeca0 100644
+--- a/app/src/behaviors/behavior_rgb_underglow.c
++++ b/app/src/behaviors/behavior_rgb_underglow.c
+@@ -251,6 +251,8 @@ static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
+         return zmk_rgb_underglow_status();
+     case RGB_ATOG_CMD:
+         return zmk_rgb_underglow_toggle_auto_off();
++    case RGB_HOST_CMD:
++        return zmk_rgb_underglow_set_host(binding->param2);
+     }
+ 
+     return -ENOTSUP;
+diff --git a/app/src/rgb_underglow.c b/app/src/rgb_underglow.c
+index 23ab14f..a113bfb 100644
+--- a/app/src/rgb_underglow.c
++++ b/app/src/rgb_underglow.c
+@@ -81,6 +81,17 @@ enum rgb_underglow_effect {
+     UNDERGLOW_EFFECT_MOOD_PARTY,
+     UNDERGLOW_EFFECT_MOOD_COLORLOOP,
+     UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG,
++    // The computer selects moods by number, so only ever add at the end.
++    UNDERGLOW_EFFECT_MOOD_ANDROID,
++    UNDERGLOW_EFFECT_MOOD_BIRTHDAY,
++    UNDERGLOW_EFFECT_MOOD_BOUNCE,
++    UNDERGLOW_EFFECT_MOOD_BREATH,
++    UNDERGLOW_EFFECT_MOOD_FIREWORKS,
++    UNDERGLOW_EFFECT_MOOD_FOCUS,
++    UNDERGLOW_EFFECT_MOOD_MAGENTA_FLOW,
++    UNDERGLOW_EFFECT_MOOD_METEOR,
++    UNDERGLOW_EFFECT_MOOD_MUSIC,
++    UNDERGLOW_EFFECT_MOOD_SPACE,
+     UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
+ };
+ 
+@@ -102,6 +113,8 @@ static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
+ 
+ static struct rgb_underglow_state state;
+ static bool auto_off_enabled = true;
++// Set by the computer: percent of the keyboard's own brightness. Not saved.
++static uint8_t host_brightness = 100;
+ 
+ #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
+ static const struct device *const ext_power = DEVICE_DT_GET(DT_INST(0, zmk_ext_power_generic));
+@@ -219,7 +232,7 @@ static struct led_rgb mood_hsb(uint16_t hue, uint8_t saturation, uint8_t brightn
+     struct zmk_led_hsb hsb = {
+         .h = hue % HUE_MAX,
+         .s = saturation,
+-        .b = (brightness * state.color.b) / BRT_MAX,
++        .b = (brightness * state.color.b * host_brightness) / (BRT_MAX * 100),
+     };
+     return hsb_to_rgb(hsb_scale_zero_max(hsb));
+ }
+@@ -305,6 +318,23 @@ static void zmk_rgb_underglow_effect_mood_ukrainian_flag(void) {
+     state.animation_step += state.animation_speed;
+ }
+ 
++#include "rgb_moods.inc"
++
++static void zmk_rgb_underglow_effect_mood_keys(int (*mood)(int step, int row, int column)) {
++    int level = state.color.b * CONFIG_ZMK_RGB_UNDERGLOW_BRT_MAX * host_brightness;
++    for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
++        uint8_t row, column;
++        mood_key_position(rgb_pixel_lookup(i), &row, &column);
++        int color = mood(state.animation_step, row, column);
++        pixels[i] = (struct led_rgb){
++            r : ((color >> 16) & 0xFF) * level / 1000000,
++            g : ((color >> 8) & 0xFF) * level / 1000000,
++            b : (color & 0xFF) * level / 1000000,
++        };
++    }
++    state.animation_step += state.animation_speed;
++}
++
+ static int zmk_led_generate_status(void);
+ 
+ static void zmk_led_write_pixels(void) {
+@@ -562,6 +592,36 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
+     case UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG:
+         zmk_rgb_underglow_effect_mood_ukrainian_flag();
+         break;
++    case UNDERGLOW_EFFECT_MOOD_ANDROID:
++        zmk_rgb_underglow_effect_mood_keys(mood_android);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_BIRTHDAY:
++        zmk_rgb_underglow_effect_mood_keys(mood_birthday);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_BOUNCE:
++        zmk_rgb_underglow_effect_mood_keys(mood_bounce);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_BREATH:
++        zmk_rgb_underglow_effect_mood_keys(mood_breath);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_FIREWORKS:
++        zmk_rgb_underglow_effect_mood_keys(mood_fireworks);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_FOCUS:
++        zmk_rgb_underglow_effect_mood_keys(mood_focus);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_MAGENTA_FLOW:
++        zmk_rgb_underglow_effect_mood_keys(mood_magenta_flow);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_METEOR:
++        zmk_rgb_underglow_effect_mood_keys(mood_meteor);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_MUSIC:
++        zmk_rgb_underglow_effect_mood_keys(mood_music);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_SPACE:
++        zmk_rgb_underglow_effect_mood_keys(mood_space);
++        break;
+     }
+ 
+     zmk_led_write_pixels();
+@@ -775,10 +835,10 @@ int zmk_rgb_underglow_transient_off(void) {
+ int zmk_rgb_underglow_calc_effect(int direction) {
+     if (direction < 0) {
+         return state.current_effect <= UNDERGLOW_EFFECT_MOOD_AURORA
+-                   ? UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG
++                   ? UNDERGLOW_EFFECT_NUMBER - 1
+                    : state.current_effect - 1;
+     }
+-    return state.current_effect >= UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG
++    return state.current_effect >= UNDERGLOW_EFFECT_NUMBER - 1
+                ? UNDERGLOW_EFFECT_MOOD_AURORA
+                : MAX(state.current_effect + 1, UNDERGLOW_EFFECT_MOOD_AURORA);
+ }
+@@ -1028,11 +1088,12 @@ struct rgb_underglow_sleep_state {
+     bool rgb_state_before_sleeping;
+ };
+ 
++static struct rgb_underglow_sleep_state sleep_state = {
++    is_awake : true,
++    rgb_state_before_sleeping : false
++};
++
+ static int rgb_underglow_auto_state(bool target_wake_state) {
+-    static struct rgb_underglow_sleep_state sleep_state = {
+-        is_awake : true,
+-        rgb_state_before_sleeping : false
+-    };
+ 
+     // wake up event while awake, or sleep event while sleeping -> no-op
+     if (target_wake_state == sleep_state.is_awake) {
+@@ -1120,4 +1181,50 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
+ ZMK_SUBSCRIPTION(rgb_underglow, zmk_underglow_color_changed);
+ #endif
+ 
++int zmk_rgb_underglow_effect_max(void) { return UNDERGLOW_EFFECT_NUMBER - 1; }
++
++uint32_t zmk_rgb_underglow_get_host(void) {
++    return RGB_HOST_VAL(state.on || state.layer_enabled, state.current_effect, host_brightness);
++}
++
++int zmk_rgb_underglow_set_host(uint32_t settings) {
++#if IS_ENABLED(UNDERGLOW_LAYER_ENABLED)
++    if (!led_strip)
++        return -ENODEV;
++
++    uint8_t effect = RGB_HOST_EFFECT(settings), brightness = RGB_HOST_BRIGHTNESS(settings);
++    if (effect >= UNDERGLOW_EFFECT_NUMBER || brightness > 100) {
++        return -EINVAL;
++    }
++
++    if (brightness > 0) {
++        host_brightness = brightness;
++    }
++    bool changed = effect != UNDERGLOW_EFFECT_LEGACY_OFF && effect != state.current_effect;
++    if (changed) {
++        state.current_effect = effect;
++        state.animation_step = 0;
++    }
++
++    if (!RGB_HOST_ON(settings)) {
++        if (state.on) {
++            zmk_rgb_underglow_transient_off();
++        }
++        state.layer_enabled = false;
++        sleep_state.rgb_state_before_sleeping = false; // stay off after waking
++        return 0;
++    }
++
++    // An idle keyboard stays dark; it picks this up when it wakes.
++    bool was_enabled = state.layer_enabled;
++    state.layer_enabled = true;
++    if (sleep_state.is_awake && (changed || !was_enabled)) {
++        zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
++    }
++    return 0;
++#else
++    return -ENOTSUP;
++#endif
++}
++
+ SYS_INIT(zmk_rgb_underglow_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
