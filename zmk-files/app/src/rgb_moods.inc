@@ -1,5 +1,5 @@
 /*
- * Aurora and moods 8-16, included by rgb_underglow.c.
+ * Aurora and moods 8-18, included by rgb_underglow.c.
  *
  * Each mood is a pure function of the animation step (about 120 per second at the default speed) and
  * the key's row (0 top - 5 bottom) and column (0-17 across both halves). It returns 0xRRGGBB.
@@ -213,4 +213,55 @@ static int mood_space(int s, int row, int col) {
     int c = h < 140 ? 0x00EB1E : h < 199 ? 0x00AA78 : 0xAAAAAA;
     return m_mix(m_dim(m_mix(0x000222, 0x2800A0, w), 90 + w * 130 / 255), c,
                  m_hash(seed + n * 37) > 140 ? star * star / 255 : 0);
+}
+
+/* A green tree with bulbs that never move: every fifth key along diagonal garlands, red and white
+   in turn. Each bulb blinks at its own pace. */
+static int mood_christmas(int s, int row, int col) {
+    int along = col + row * 2, seed = row * 18 + col;
+    if (along % 5 == 0) {
+        int period = 210 + m_hash(seed + 9) * 130 / 255;
+        int on = m_clamp((m_tri(s + m_hash(seed + 300) * 3, period) - 95) * 5);
+        int bulb = (along / 5 + row) % 2 == 0 ? 0xFF0600 : 0xDCCDB4;
+        return m_dim(bulb, 14 + on * 241 / 255);
+    }
+    int sway = m_noise(row * 3 + 5, s + col * 70, 400), needle = m_noise(seed + 90, s, 260);
+    return m_dim(m_mix(0x00B40A, 0x1EDC00, needle), 48 + sway * 50 / 255 + needle * 30 / 255);
+}
+
+/* Strength of the lightning, 0-255: a short flash, then a longer one that fades. Strikes come at
+   uneven times, about ten seconds apart. n = which strike. */
+static int m_storm(int s, int n) {
+    int f = s % 900 - 60 - m_hash(n * 7 + 3) * 2;
+    return n % 4 == 1 || f < 0 ? 0
+           : f < 18            ? 220
+           : f < 36            ? 40
+           : f < 60            ? 255
+                               : m_max(0, 255 - (f - 60) * 2);
+}
+/* A carved pumpkin with a candle inside on the main keys of each half, night on the thumb keys, and
+   now and then a bolt of lightning down one of the halves */
+static int mood_halloween(int s, int row, int col) {
+    int half = col < 9 ? 0 : 1, x = half == 0 ? col : 17 - col, n = s / 900, storm = m_storm(s, n), c;
+    int candle = 150 + m_noise(half + 31, s + 2000, 34) * 60 / 255 + m_noise(half + 57, s, 13) * 45 / 255;
+    if (x > 5) {
+        c = m_dim(0x6E00FF, 40 + m_noise(x + row * 5 + 17, s, 300) * 60 / 255);
+    } else if (row == 0) {
+        c = x == 2 || x == 3 ? m_dim(0x28C800, 110) : m_dim(0x6E00FF, 45);
+    } else if ((row == 1 && (x == 1 || x == 4)) || (row == 3 && (x == 0 || x == 5)) ||
+               (row == 4 && x > 0 && x < 5)) {
+        c = m_dim(0xFFA800, candle);
+    } else {
+        c = m_dim(0xFF3200, 40 + candle * 50 / 255);
+    }
+    if (storm > 0) {
+        /* the bolt steps at most one key sideways per row */
+        int bolt = 2 + m_hash(n * 11) % 2;
+        for (int i = 1; i <= row; i++) {
+            bolt += m_hash(n * 11 + i) % 3 - 1;
+        }
+        int hit = m_hash(n * 5 + 1) % 2 == half && x == m_max(0, m_min(5, bolt)) ? 1 : 0;
+        c = m_mix(c, hit > 0 ? 0xDCE6FF : 0x3C46A0, hit > 0 ? storm : storm * 200 / 255);
+    }
+    return c;
 }
