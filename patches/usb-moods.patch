@@ -11,7 +11,7 @@ index e062c2b..dbf6f73 100644
  target_sources_ifdef(CONFIG_ZMK_RGB_UNDERGLOW app PRIVATE src/rgb_underglow_layer.c)
  target_sources_ifdef(CONFIG_ZMK_BACKLIGHT app PRIVATE src/backlight.c)
 diff --git a/app/Kconfig b/app/Kconfig
-index d8cfba2..b03a780 100644
+index d8cfba2..b9fa26f 100644
 --- a/app/Kconfig
 +++ b/app/Kconfig
 @@ -333,7 +333,7 @@ config ZMK_RGB_UNDERGLOW_SPD_START
@@ -19,7 +19,7 @@ index d8cfba2..b03a780 100644
  config ZMK_RGB_UNDERGLOW_EFF_START
      int "RGB underglow start effect int value related to the effect enum list"
 -    range 0 7
-+    range 0 16
++    range 0 18
  
  config ZMK_RGB_UNDERGLOW_ON_START
      bool "RGB underglow starts on by default"
@@ -113,10 +113,10 @@ index 79bf756..7dbeca0 100644
  
      return -ENOTSUP;
 diff --git a/app/src/rgb_underglow.c b/app/src/rgb_underglow.c
-index 23ab14f..7d71285 100644
+index 23ab14f..c7a8e1a 100644
 --- a/app/src/rgb_underglow.c
 +++ b/app/src/rgb_underglow.c
-@@ -81,6 +81,16 @@ enum rgb_underglow_effect {
+@@ -81,6 +81,18 @@ enum rgb_underglow_effect {
      UNDERGLOW_EFFECT_MOOD_PARTY,
      UNDERGLOW_EFFECT_MOOD_COLORLOOP,
      UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG,
@@ -130,10 +130,12 @@ index 23ab14f..7d71285 100644
 +    UNDERGLOW_EFFECT_MOOD_METEOR,
 +    UNDERGLOW_EFFECT_MOOD_MUSIC,
 +    UNDERGLOW_EFFECT_MOOD_SPACE,
++    UNDERGLOW_EFFECT_MOOD_CHRISTMAS,
++    UNDERGLOW_EFFECT_MOOD_HALLOWEEN,
      UNDERGLOW_EFFECT_NUMBER // Used to track number of underglow effects
  };
  
-@@ -102,6 +112,10 @@ static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
+@@ -102,6 +114,10 @@ static struct led_rgb status_pixels[STRIP_NUM_PIXELS];
  
  static struct rgb_underglow_state state;
  static bool auto_off_enabled = true;
@@ -144,7 +146,7 @@ index 23ab14f..7d71285 100644
  
  #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
  static const struct device *const ext_power = DEVICE_DT_GET(DT_INST(0, zmk_ext_power_generic));
-@@ -219,7 +233,7 @@ static struct led_rgb mood_hsb(uint16_t hue, uint8_t saturation, uint8_t brightn
+@@ -219,7 +235,7 @@ static struct led_rgb mood_hsb(uint16_t hue, uint8_t saturation, uint8_t brightn
      struct zmk_led_hsb hsb = {
          .h = hue % HUE_MAX,
          .s = saturation,
@@ -153,7 +155,7 @@ index 23ab14f..7d71285 100644
      };
      return hsb_to_rgb(hsb_scale_zero_max(hsb));
  }
-@@ -228,15 +242,6 @@ static void zmk_rgb_underglow_effect_mood_off(void) {
+@@ -228,15 +244,6 @@ static void zmk_rgb_underglow_effect_mood_off(void) {
      memset(pixels, 0, sizeof(pixels));
  }
  
@@ -169,7 +171,7 @@ index 23ab14f..7d71285 100644
  static void zmk_rgb_underglow_effect_mood_fire(void) {
      for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
          uint8_t position = rgb_pixel_lookup(i);
-@@ -305,6 +310,23 @@ static void zmk_rgb_underglow_effect_mood_ukrainian_flag(void) {
+@@ -305,6 +312,23 @@ static void zmk_rgb_underglow_effect_mood_ukrainian_flag(void) {
      state.animation_step += state.animation_speed;
  }
  
@@ -193,7 +195,7 @@ index 23ab14f..7d71285 100644
  static int zmk_led_generate_status(void);
  
  static void zmk_led_write_pixels(void) {
-@@ -542,7 +564,7 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
+@@ -542,7 +566,7 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
          zmk_rgb_underglow_effect_mood_off();
          break;
      case UNDERGLOW_EFFECT_MOOD_AURORA:
@@ -202,7 +204,7 @@ index 23ab14f..7d71285 100644
          break;
      case UNDERGLOW_EFFECT_MOOD_FIRE:
          zmk_rgb_underglow_effect_mood_fire();
-@@ -562,6 +584,33 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
+@@ -562,6 +586,39 @@ static void zmk_rgb_underglow_tick(struct k_work *work) {
      case UNDERGLOW_EFFECT_MOOD_UKRAINIAN_FLAG:
          zmk_rgb_underglow_effect_mood_ukrainian_flag();
          break;
@@ -233,10 +235,16 @@ index 23ab14f..7d71285 100644
 +    case UNDERGLOW_EFFECT_MOOD_SPACE:
 +        zmk_rgb_underglow_effect_mood_keys(mood_space);
 +        break;
++    case UNDERGLOW_EFFECT_MOOD_CHRISTMAS:
++        zmk_rgb_underglow_effect_mood_keys(mood_christmas);
++        break;
++    case UNDERGLOW_EFFECT_MOOD_HALLOWEEN:
++        zmk_rgb_underglow_effect_mood_keys(mood_halloween);
++        break;
      }
  
      zmk_led_write_pixels();
-@@ -590,17 +639,10 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
+@@ -590,17 +647,10 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
  
          rc = read_cb(cb_arg, &state, sizeof(state));
          if (rc >= 0) {
@@ -256,7 +264,7 @@ index 23ab14f..7d71285 100644
              return 0;
          }
  
-@@ -614,19 +656,59 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
+@@ -614,19 +664,59 @@ static int rgb_settings_set(const char *name, size_t len, settings_read_cb read_
          return read_cb(cb_arg, &auto_off_enabled, sizeof(auto_off_enabled));
      }
  
@@ -317,7 +325,7 @@ index 23ab14f..7d71285 100644
  static int zmk_rgb_underglow_init(void) {
      led_strip = DEVICE_DT_GET(STRIP_CHOSEN);
  #if IS_ENABLED(CONFIG_ZMK_RGB_UNDERGLOW_EXT_POWER)
-@@ -668,12 +750,13 @@ static int zmk_rgb_underglow_init(void) {
+@@ -668,12 +758,13 @@ static int zmk_rgb_underglow_init(void) {
          zmk_rgb_underglow_set_layer(rgb_underglow_top_layer(), true);
      }
  #endif
@@ -332,7 +340,7 @@ index 23ab14f..7d71285 100644
      return MIN(ret, 0);
  #else
      return 0;
-@@ -723,6 +806,7 @@ void zmk_rgb_set_ext_power(void) {
+@@ -723,6 +814,7 @@ void zmk_rgb_set_ext_power(void) {
  }
  
  int zmk_rgb_underglow_on(void) {
@@ -340,7 +348,7 @@ index 23ab14f..7d71285 100644
      zmk_rgb_underglow_transient_on();
  #if IS_ENABLED(UNDERGLOW_LAYER_ENABLED)
      state.layer_enabled = true;
-@@ -754,6 +838,7 @@ static void zmk_rgb_underglow_off_handler(struct k_work *work) {
+@@ -754,6 +846,7 @@ static void zmk_rgb_underglow_off_handler(struct k_work *work) {
  K_WORK_DEFINE(underglow_off_work, zmk_rgb_underglow_off_handler);
  
  int zmk_rgb_underglow_off(void) {
@@ -348,7 +356,7 @@ index 23ab14f..7d71285 100644
      zmk_rgb_underglow_transient_off();
      state.layer_enabled = false;
      return zmk_rgb_underglow_save_state();
-@@ -775,10 +860,10 @@ int zmk_rgb_underglow_transient_off(void) {
+@@ -775,10 +868,10 @@ int zmk_rgb_underglow_transient_off(void) {
  int zmk_rgb_underglow_calc_effect(int direction) {
      if (direction < 0) {
          return state.current_effect <= UNDERGLOW_EFFECT_MOOD_AURORA
@@ -361,7 +369,7 @@ index 23ab14f..7d71285 100644
                 ? UNDERGLOW_EFFECT_MOOD_AURORA
                 : MAX(state.current_effect + 1, UNDERGLOW_EFFECT_MOOD_AURORA);
  }
-@@ -942,7 +1027,7 @@ int zmk_rgb_underglow_set_hsb(struct zmk_led_hsb color) {
+@@ -942,7 +1035,7 @@ int zmk_rgb_underglow_set_hsb(struct zmk_led_hsb color) {
  
      state.color = color;
  
@@ -370,7 +378,7 @@ index 23ab14f..7d71285 100644
  }
  
  struct zmk_led_hsb zmk_rgb_underglow_calc_hue(int direction) {
-@@ -1028,11 +1113,12 @@ struct rgb_underglow_sleep_state {
+@@ -1028,11 +1121,12 @@ struct rgb_underglow_sleep_state {
      bool rgb_state_before_sleeping;
  };
  
@@ -387,7 +395,7 @@ index 23ab14f..7d71285 100644
  
      // wake up event while awake, or sleep event while sleeping -> no-op
      if (target_wake_state == sleep_state.is_awake) {
-@@ -1120,4 +1206,55 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
+@@ -1120,4 +1214,55 @@ ZMK_SUBSCRIPTION(rgb_underglow, zmk_split_peripheral_layer_changed);
  ZMK_SUBSCRIPTION(rgb_underglow, zmk_underglow_color_changed);
  #endif
  
